@@ -1,0 +1,120 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Suraksha Bus 360</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--bg:#0B1620;--card:#13263A;--ink:#EAF1F7;--amber:#FFC933;--teal:#2DD4BF;--red:#FF5A5F}
+*{box-sizing:border-box}
+body{margin:0;font:15px Outfit,system-ui,sans-serif;color:var(--ink);background:radial-gradient(circle at 80% -10%,#1b3b57,var(--bg) 55%) fixed;min-height:100vh}
+header{padding:14px 18px;display:flex;align-items:center;background:#0b1620cc;backdrop-filter:blur(8px);position:sticky;top:0;z-index:999;border-bottom:1px solid #ffffff14}
+header b{font-weight:800;font-size:1.2rem;letter-spacing:.5px;color:var(--amber)}
+header a{margin-left:auto;color:var(--ink);text-decoration:none;background:#ffffff14;padding:6px 14px;border-radius:20px}
+main{padding:16px;max-width:900px;margin:auto}
+h2,h3{margin:.4em 0}a{color:var(--amber)}
+.hero{position:relative;overflow:hidden;background:linear-gradient(135deg,#17405f,#0f2740);border-radius:18px;padding:22px 20px 42px;margin-bottom:14px;border:1px solid #ffffff1a}
+.hero h1,.hero h2{margin:0 0 6px;font-weight:800}
+.road{position:absolute;left:0;right:0;bottom:12px;height:4px;background:repeating-linear-gradient(90deg,var(--amber) 0 22px,transparent 22px 44px);animation:mv 1s linear infinite}
+.hero .b{position:absolute;bottom:16px;font-size:26px;animation:drive 7s linear infinite}
+@keyframes mv{to{background-position:44px 0}}@keyframes drive{from{left:-10%}to{left:100%}}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{background:var(--card);border:1px solid #ffffff14;border-radius:16px;padding:16px;color:var(--ink);font:700 1rem Outfit,system-ui,sans-serif;text-align:left;cursor:pointer}
+.tile span{display:block;font-size:1.8rem;margin-bottom:6px}.tile small{font-weight:400;opacity:.7}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0;border:1px solid #ffffff14}
+.btn{display:block;width:100%;padding:16px;margin:10px 0;border:0;border-radius:14px;font:700 1.05rem Outfit,system-ui,sans-serif;background:#1d3a56;color:var(--ink);text-align:left}
+.btn.y{background:var(--amber);color:#12263A}.btn.r{background:var(--red);color:#fff}
+#map{height:46vh;border-radius:16px;overflow:hidden;border:1px solid #ffffff1a;box-shadow:0 4px 18px #0006}
+.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.85)}
+.bus{font-size:28px;line-height:32px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;overflow:hidden}td,th{padding:10px;border-bottom:1px solid #ffffff14;text-align:left}
+.sos{background:var(--red);color:#fff;padding:12px;border-radius:12px;font-weight:700;margin:8px 0}
+.stat{display:inline-block;background:var(--card);padding:10px 14px;margin:4px 8px 4px 0;border-radius:12px}
+.chip{display:inline-block;background:#ffffff14;border-radius:20px;padding:6px 12px;margin:3px 6px 3px 0}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--teal);margin-right:6px;animation:pl 1.2s infinite}@keyframes pl{50%{opacity:.25}}
+select,input{padding:12px;font-size:1rem;margin:4px 0 10px;width:100%;background:#0f2236;color:var(--ink);border:1px solid #ffffff22;border-radius:12px}
+</style></head><body>
+<header><b>Suraksha Bus 360</b><a href="#/">Home</a></header><main id="v"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+const DB="https://suraksha-bus-default-rtdb.firebaseio.com";
+const PIN={driver:"1111",college:"2222",authority:"3333"}; // demo PINs: change them
+const CODES={bus1:"1234",bus2:"5678"}; // access code per bus: give it only to that bus's students and parents
+const BUSES=["bus1","bus2"],LIMIT=60,CHECK=600000; // speed limit km/h, driver alertness check every 10 min
+// CHANGE THESE TWO PLACES to any places you want. The app finds them on the map by name.
+const ROUTE={from:"Hassan Bus Stand, Hassan",to:"Nittur, Hassan"};
+const LL={}; // only if a place is not found: LL.to=[latitude,longitude] (Google Maps: right-click the place, click the numbers to copy)
+let STOPS=[];
+const short=s=>s.split(",")[0],title=()=>short(ROUTE.from)+" to "+short(ROUTE.to);
+async function loadStops(){for(const k of["from","to"]){
+ if(!LL[k])try{const r=await(await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q="+encodeURIComponent(ROUTE[k]))).json();if(r[0])LL[k]=[+r[0].lat,+r[0].lon]}catch(e){}
+ if(LL[k])STOPS.push([short(ROUTE[k]),LL[k][0],LL[k][1]])}}
+const $=s=>document.querySelector(s),v=$("#v");
+let map,mk={},timer,watch=null,tm=[];
+const api=(p,o,q="")=>fetch(DB+p+".json"+q,o).then(r=>r.json());
+const post=(bus,type,msg)=>api("/alerts",{method:"POST",body:JSON.stringify({bus,type,msg,t:{".sv":"timestamp"}})});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const link=s=>s.replace(/https:\/\/maps\.google\.com\/\?q=[\d.,-]+/,'<a href="$&" target=_blank>Open map</a>'),ts=t=>new Date(t).toLocaleTimeString(), live=d=>(Date.now()-d.t)/1000<30;
+const km=(a,b,c,d)=>{const r=x=>x*Math.PI/180,h=Math.sin(r(c-a)/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(r(d-b)/2)**2;return 12742*Math.asin(Math.sqrt(h))};
+function mapInit(){map=L.map("map").setView(STOPS[0]?[STOPS[0][1],STOPS[0][2]]:[13.0,76.1],12);L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap"}).addTo(map);
+ STOPS.forEach(s=>L.circleMarker([s[1],s[2]],{radius:7,color:"#12263A",fillColor:"#F2B705",fillOpacity:1}).addTo(map).bindTooltip(s[0],{permanent:true,direction:"top"}));
+ if(STOPS.length>1){const q=STOPS.map(s=>[s[1],s[2]]);L.polyline(q,{color:"#12263A",dashArray:"6 8"}).addTo(map);map.fitBounds(q,{padding:[40,40]})}}
+function pin(id,d){const p=[d.lat,d.lng];mk[id]?mk[id].setLatLng(p):mk[id]=L.marker(p,{icon:L.divIcon({html:"🚌",className:"bus",iconSize:[32,32]})}).addTo(map).bindTooltip(id)}
+function eta(d){const n=STOPS[STOPS.length-1];if(!n)return"";const k=km(d.lat,d.lng,n[1],n[2]);return`${k.toFixed(1)} km to ${n[0]}, about ${Math.round(k/Math.max(d.speed,25)*60)} min`}
+function clear(){clearInterval(timer);tm.forEach(x=>{clearTimeout(x);clearInterval(x)});tm=[];if(watch!=null)navigator.geolocation.clearWatch(watch);watch=null;if(map)map.remove();map=null;mk={}}
+function home(){v.innerHTML=`<div class=hero><h1>Suraksha Bus 360</h1>Live tracking, SOS and driver safety for every bus<br><small>${title()}</small><div class=road></div><div class=b>🚌</div></div>
+<select id=bsel>${BUSES.map(b=>`<option>${b}</option>`).join("")}</select>
+<div class=grid>
+<button class=tile onclick="location.hash='#/track/'+bsel.value"><span>👨‍👩‍👧</span>Parent / Student<br><small>Track my bus, SOS</small></button>
+<button class=tile onclick="location.hash='#/driver'"><span>🧑‍✈️</span>Driver<br><small>Start trip, alerts</small></button>
+<button class=tile onclick="location.hash='#/college'"><span>🏫</span>College<br><small>Buses and alerts</small></button>
+<button class=tile onclick="location.hash='#/authority'"><span>🏛️</span>Transport authority<br><small>Fleet and safety stats</small></button></div>
+<button class="btn y" style="margin-top:14px" onclick="location.hash='#/guide'">How it works</button>`}
+function guide(){v.innerHTML=`<div class=hero><h2>How Suraksha Bus 360 works</h2>From the bus to everyone who needs to know<div class=road></div></div>
+<div class=card><b>1. The bus sends its location</b><br>The driver's phone (or an ESP32 GPS device) shares GPS every 5 seconds.</div>
+<div class=card><b>2. The cloud stores it</b><br>Firebase Realtime Database keeps the latest location and the alerts.</div>
+<div class=card><b>3. Everyone sees it live</b><br>Parents and students see the bus on a map with speed and ETA. The college and transport authority get dashboards.</div>
+<div class=card><b>4. Safety alerts</b><br>Women's safety SOS, driver SOS, overspeeding, harsh braking or impact, driver not responding, and the alcohol sensor.</div>
+<div class=card><b>5. Access control</b><br>Driver, college and authority use PINs. Parents and students use a bus access code.</div>`}
+function track(id){
+ v.innerHTML=`<div class=hero><h2>🚌 ${esc(id)}</h2>${title()}</div><div id=sosb></div><div id=map></div><p id=info>Waiting for bus...</p><button class="btn r" onclick="paxSOS('${id}')">Women safety SOS: I need help</button><p id=paxmsg></p><button class="btn y" onclick="navigator.clipboard.writeText(location.href)">Copy link to share</button>`;mapInit();
+ const t=async()=>{const d=await api("/buses/"+id).catch(()=>null);if(!d||d.lat==null){$("#info").textContent="Bus is not on a trip";return}
+  pin(id,d);map.panTo([d.lat,d.lng]);$("#sosb").innerHTML=(d.sos||d.psos)?'<div class=sos>SOS raised on this bus</div>':"";
+  $("#info").innerHTML=`<span class=chip>${live(d)?"<i class=dot></i>Live":"Signal lost "+Math.round((Date.now()-d.t)/1000)+"s ago"}</span><span class=chip>${d.speed} km/h</span><span class=chip>${eta(d)}</span>`};
+ t();timer=setInterval(t,4000)}
+function paxSOS(id){
+ if(!confirm("Send SOS with your location?"))return;
+ const go=(a,b)=>{post(id,"SOS","Passenger / women safety SOS. Location: "+(a?`https://maps.google.com/?q=${a},${b}`:"not available"));
+  api("/buses/"+id,{method:"PATCH",body:JSON.stringify({psos:true})});
+  $("#paxmsg").innerHTML='SOS sent to college and transport authority. Also call <a href="tel:112">112</a> or women helpline <a href="tel:1091">1091</a>.'};
+ navigator.geolocation.getCurrentPosition(p=>go(p.coords.latitude,p.coords.longitude),()=>go(),{timeout:8000})}
+function driver(){
+ let id=BUSES[0],last=null,sos=false,on=false,lo=0,lb=0;
+ v.innerHTML=`<h2>Driver panel</h2><select id=bid>${BUSES.map(b=>`<option>${b}</option>`).join("")}</select><input id=cam placeholder="360 camera stream link (optional)"><button class="btn y" id=go>Start trip</button><button class="btn" id=sim>Demo: simulate a trip</button><button class="btn r" id=sos>Send SOS</button><div id=chk></div><p id=st>Ready. Keep this screen on.</p>`;
+ const send=()=>{if(last)api("/buses/"+id,{method:"PATCH",body:JSON.stringify({...last,sos,cam:$("#cam").value,t:{".sv":"timestamp"}})}).then(()=>$("#st").textContent="Sharing at "+ts(Date.now())).catch(()=>$("#st").textContent="No internet, retrying...")};
+ const mot=e=>{if(watch===null||!e.acceleration)return;const a=e.acceleration,g=Math.hypot(a.x||0,a.y||0,a.z||0);if(g>12&&Date.now()-lb>60000){lb=Date.now();post(id,"Harsh braking or impact",g.toFixed(1)+" m/s2")}};
+ const check=()=>{$("#chk").innerHTML='<button class="btn y" id=ok>I am alert (tap now)</button>';
+  const w=setTimeout(()=>{post(id,"Driver not responding","No tap within 30 s");$("#chk").innerHTML=""},30000);tm.push(w);$("#ok").onclick=()=>{clearTimeout(w);$("#chk").innerHTML=""}};
+ $("#go").onclick=()=>{
+  if(on){on=false;clear();api("/buses/"+id,{method:"DELETE"});$("#go").textContent="Start trip";$("#st").textContent="Trip ended";return}
+  id=$("#bid").value;on=true;sos=false;
+  watch=navigator.geolocation.watchPosition(p=>{const s=Math.round((p.coords.speed||0)*3.6);last={lat:p.coords.latitude,lng:p.coords.longitude,speed:s};
+   if(s>LIMIT&&Date.now()-lo>60000){lo=Date.now();post(id,"Overspeeding",s+" km/h (limit "+LIMIT+")")}},
+   e=>$("#st").textContent="Allow location: "+e.message,{enableHighAccuracy:true,maximumAge:2000});
+  addEventListener("devicemotion",mot);tm.push(setInterval(send,5000),setInterval(check,CHECK));
+  $("#go").textContent="End trip";$("#st").textContent="Finding GPS..."};
+ $("#sim").onclick=()=>{if(STOPS.length<2){$("#st").textContent="Route places not found. Set LL in the config.";return}
+  id=$("#bid").value;on=true;let i=0;const A=STOPS[0],B=STOPS[STOPS.length-1],N=60;
+  $("#go").textContent="End trip";$("#st").textContent="Demo trip running...";
+  tm.push(setInterval(()=>{i=Math.min(i+1,N);const f=i/N;last={lat:A[1]+(B[1]-A[1])*f,lng:A[2]+(B[2]-A[2])*f,speed:i==30?72:40};if(i==30)post(id,"Overspeeding","72 km/h (limit "+LIMIT+")");send()},2000))};
+ $("#sos").onclick=()=>{sos=true;send();post(id,"SOS","SOS button pressed");$("#st").textContent="SOS sent"}}
+function dash(auth){
+ v.innerHTML=`<h2>${auth?"Transport authority":"College"} dashboard</h2><div id=sosb></div><div id=stats></div><div id=map></div><h3>Buses</h3><div id=tb></div><h3>Recent alerts</h3><div id=al></div>`;mapInit();
+ const t=async()=>{const b=(await api("/buses"))||{},a=(await api("/alerts",undefined,'?orderBy="$key"&limitToLast=30'))||{};
+  const ids=Object.keys(b).filter(i=>b[i].lat!=null),al=Object.values(a).reverse();ids.forEach(i=>pin(i,b[i]));
+  $("#sosb").innerHTML=al.filter(x=>x.type=="SOS"&&Date.now()-x.t<600000).map(x=>`<div class=sos>SOS on ${esc(x.bus)}: ${link(esc(x.msg))}</div>`).join("");
+  if(auth)$("#stats").innerHTML=[["buses running",ids.filter(i=>live(b[i])).length],["alerts",al.length],["SOS",al.filter(x=>x.type=="SOS").length],["overspeeding",al.filter(x=>x.type=="Overspeeding").length]].map(s=>`<span class=stat><b>${s[1]}</b> ${s[0]}</span>`).join("");
+  $("#tb").innerHTML=ids.length?`<table><tr><th>Bus<th>Status<th>Speed<th>Flags</tr>${ids.map(i=>{const d=b[i];return`<tr><td>${esc(i)}<td>${live(d)?"Live":"Signal lost"}<td>${d.speed} km/h<td>${d.sos||d.psos?"SOS ":""}${d.alc>2000?"Alcohol ":""}${/^https?:/.test(d.cam||"")?`<a href="${esc(d.cam)}" target=_blank>Camera</a>`:""}</tr>`}).join("")}</table>`:"No bus on a trip";
+  $("#al").innerHTML=al.length?`<table>${al.map(x=>`<tr><td>${ts(x.t)}<td>${esc(x.bus)}<td>${esc(x.type)}<td>${link(esc(x.msg))}</tr>`).join("")}</table>`:"No alerts"};
+ t();timer=setInterval(t,5000)}
+function route(){clear();const h=location.hash.slice(2).split("/"),r=h[0],ask=k=>prompt(k+" PIN")===PIN[k];
+ if(r=="track"){const b=BUSES.includes(h[1])?h[1]:BUSES[0];if(prompt("Bus access code for "+b)===CODES[b])track(b);else home()}else if(r=="driver"&&ask("driver"))driver();else if(r=="college"&&ask("college"))dash(0);else if(r=="authority"&&ask("authority"))dash(1);else if(r=="guide")guide();else home()}
+v.textContent="Loading route...";loadStops().then(()=>{addEventListener("hashchange",route);route()});
+</script></body></html>
